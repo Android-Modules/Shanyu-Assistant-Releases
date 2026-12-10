@@ -1,5 +1,5 @@
 name: Publish APK
-run-name: Publish ${{ inputs.tag }}
+run-name: ${{ inputs.build == '' && format('Publish {0}', inputs.tag) || format('Package {0} ({1})', inputs.tag, inputs.build) }}
 
 on:
   workflow_dispatch:
@@ -12,6 +12,11 @@ on:
         description: 'SHA-256 of the signed APK'
         required: true
         type: string
+      build:
+        description: 'Source commit ID for a draft build to package'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   group: publish-apk-${{ inputs.tag }}
@@ -24,13 +29,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Verify the signed APK and publish its release
+      - name: Verify the signed APK
+        id: verify
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
           EXPECTED_SHA256: ${{ inputs.sha256 }}
+          BUILD_ID: ${{ inputs.build }}
         run: |
           set -euo pipefail
 
@@ -43,11 +50,24 @@ jobs:
             exit 1
           fi
 
+          source_tag="$RELEASE_TAG"
+          if [[ -n "$BUILD_ID" ]]; then
+            if [[ ! "$BUILD_ID" =~ ^[0-9a-f]{7,40}$ ]]; then
+              echo '::error::Use a source commit ID with 7 to 40 lowercase hexadecimal characters.'
+              exit 1
+            fi
+            source_tag="${RELEASE_TAG}-build.${BUILD_ID}"
+          fi
+
           releases_path="repos/$GH_REPO/releases"
           apk_name="Shanyu-Assistant-$RELEASE_TAG.apk"
           release=$(gh api --paginate --slurp "$releases_path?per_page=100" |
-            jq -ce --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] |
-              if length == 1 then .[0] else error("Create one release draft with this tag first.") end')
+            jq -ce --arg tag "$source_tag" '[.[][] | select(.tag_name == $tag)] |
+              if length == 1 then .[0] else error("Expected one release or draft with tag " + $tag + ".") end')
+          if [[ -n "$BUILD_ID" && $(jq -r '.draft' <<< "$release") != true ]]; then
+            echo "::error::Upload the build APK to draft $source_tag."
+            exit 1
+          fi
           release_id=$(jq -r '.id' <<< "$release")
           asset_id=$(jq -er --arg name "$apk_name" '[.assets[] | select(.name == $name and .state == "uploaded")] |
             if length == 1 then .[0].id else error("Upload " + $name + " to the release draft first.") end' <<< "$release")
@@ -69,15 +89,30 @@ jobs:
 
           release_path="$releases_path/$release_id"
           release=$(gh api "$release_path")
-          if ! jq -e --arg tag "$RELEASE_TAG" --argjson id "$asset_id" --arg name "$apk_name" \
+          if ! jq -e --arg tag "$source_tag" --argjson id "$asset_id" --arg name "$apk_name" \
             '.tag_name == $tag and any(.assets[]; .id == $id and .name == $name and .state == "uploaded")' \
             <<< "$release" > /dev/null; then
             echo '::error::The release or APK changed during verification. Run the workflow again.'
             exit 1
           fi
+          if [[ -n "$BUILD_ID" ]]; then
+            printf 'apk=%s\n' "$apk_file" >> "$GITHUB_OUTPUT"
+            printf 'Verified signed APK for %s (%s). The file is in Artifacts.\n' \
+              "$RELEASE_TAG" "$BUILD_ID" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           if [[ $(jq -r '.draft' <<< "$release") == true ]]; then
             release_url=$(gh api --method PATCH "$release_path" --field draft=false --jq '.html_url')
           else
             release_url=$(jq -r '.html_url' <<< "$release")
           fi
           printf '[%s](%s) · `%s`\n' "$RELEASE_TAG" "$release_url" "$apk_name" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verified APK
+        if: ${{ inputs.build != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shanyu-Assistant-${{ inputs.tag }}-${{ inputs.build }}
+          path: ${{ steps.verify.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 14
