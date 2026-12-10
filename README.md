@@ -2,9 +2,9 @@
 
 小红书的 LSPosed 增强模块，支持笔记保存、推荐过滤和播放设置。需要 Android 10 或更高版本。
 
-v0.1.5 适配小红书 9.58.0、9.55.0、9.54.0 和 9.49.1。
+适配小红书 9.58.0、9.55.0、9.54.0 和 9.49.1。
 
-[查看版本发布](https://github.com/Android-Modules/Shanyu-Assistant-Releases/releases)
+[下载最新正式版 APK](https://github.com/Android-Modules/Shanyu-Assistant-Releases/releases/latest)
 
 安装后，在 LSPosed 里启用山芋助手并勾选小红书作用域，然后重新打开小红书。
 
