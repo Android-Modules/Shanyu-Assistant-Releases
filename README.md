@@ -6,8 +6,6 @@
 
 适配小红书 9.58.0、9.55.0、9.54.0 和 9.49.1。
 
-[下载最新正式版 APK](https://github.com/Android-Modules/Shanyu-Assistant-Releases/releases/latest)
-
 安装后，在 LSPosed 里启用山芋助手并勾选小红书作用域。打开山芋助手确认模块已启用，再重新打开小红书。
 
 ## 功能
@@ -27,4 +25,4 @@
 | :---: | :---: | :---: | :---: |
 | <img src="screenshots/home.png" width="182" alt="模块状态和四个功能大类"> | <img src="screenshots/filtering.png" width="182" alt="广告过滤、开屏广告和关键词设置"> | <img src="screenshots/playback.png" width="182" alt="倍速、静音和亮屏设置"> | <img src="screenshots/about.png" width="182" alt="软件更新、项目入口和运行环境"> |
 
-在「关于我们」可以检查更新。发现新版时，页面会提供夸克网盘和中国移动云盘下载入口。
+在「关于我们」可以检查更新。
