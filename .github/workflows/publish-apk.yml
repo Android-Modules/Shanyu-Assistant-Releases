@@ -1,0 +1,83 @@
+name: Publish APK
+run-name: Publish ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example, v0.1.5)'
+        required: true
+        type: string
+      sha256:
+        description: 'SHA-256 of the signed APK'
+        required: true
+        type: string
+
+concurrency:
+  group: publish-apk-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Verify the signed APK and publish its release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+        run: |
+          set -u
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::Use a release tag in the form vX.Y.Z.'
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_SHA256" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo '::error::Enter the 64-character SHA-256 of the APK.'
+            exit 1
+          fi
+
+          releases_path="repos/$GH_REPO/releases"
+          apk_name="Shanyu-Assistant-$RELEASE_TAG.apk"
+          release=$(gh api --paginate --slurp "$releases_path?per_page=100" |
+            jq -ce --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] |
+              if length == 1 then .[0] else error("Create one release draft with this tag first.") end')
+          release_id=$(jq -r '.id' <<< "$release")
+          asset_id=$(jq -er --arg name "$apk_name" '[.assets[] | select(.name == $name and .state == "uploaded")] |
+            if length == 1 then .[0].id else error("Upload " + $name + " to the release draft first.") end' <<< "$release")
+
+          apk_file="$RUNNER_TEMP/$apk_name"
+          gh api -H 'Accept: application/octet-stream' "$releases_path/assets/$asset_id" > "$apk_file"
+          printf '%s  %s\n' "${EXPECTED_SHA256,,}" "$apk_file" | sha256sum --check
+
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$build_tools/apksigner" verify "$apk_file"
+          badging=$("$build_tools/aapt2" dump badging "$apk_file")
+          package_line=${badging%%$'\n'*}
+          if [[ "$package_line" != "package: name='io.github.vs2pk0.hongshu' "* ||
+                "$package_line" != *" versionName='${RELEASE_TAG#v}'"* ]]; then
+            echo '::error::The APK package name or version does not match this release.'
+            exit 1
+          fi
+          printf 'Verified APK checksum, signature, and package version for %s.\n' "$RELEASE_TAG"
+
+          release_path="$releases_path/$release_id"
+          release=$(gh api "$release_path")
+          if ! jq -e --arg tag "$RELEASE_TAG" --argjson id "$asset_id" --arg name "$apk_name" \
+            '.tag_name == $tag and any(.assets[]; .id == $id and .name == $name and .state == "uploaded")' \
+            <<< "$release" > /dev/null; then
+            echo '::error::The release or APK changed during verification. Run the workflow again.'
+            exit 1
+          fi
+          if [[ $(jq -r '.draft' <<< "$release") == true ]]; then
+            release_url=$(gh api --method PATCH "$release_path" --field draft=false --jq '.html_url')
+          else
+            release_url=$(jq -r '.html_url' <<< "$release")
+          fi
+          printf '[%s](%s) · `%s`\n' "$RELEASE_TAG" "$release_url" "$apk_name" >> "$GITHUB_STEP_SUMMARY"
